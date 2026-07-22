@@ -1,0 +1,193 @@
+openapi: 3.0.3
+info:
+  title: Developer Landing API
+  description: |
+    Бэкенд-сервис лендинга-презентации разработчика: форма обратной связи
+    с AI-анализом обращений (Anthropic Claude), email-уведомлениями,
+    rate limiting и файловым хранением логов/статистики.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8000/api
+    description: Локальный сервер (php artisan serve)
+tags:
+  - name: Contact
+  - name: Service
+
+paths:
+  /contact:
+    post:
+      tags: [Contact]
+      summary: Отправить обращение с формы обратной связи
+      description: |
+        Валидирует данные, выполняет AI-анализ комментария (тональность,
+        категория, резюме, черновик ответа), сохраняет обращение,
+        отправляет письмо владельцу сайта и копию пользователю.
+
+        Rate limit: 5 запросов в минуту с одного IP (настраивается).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactRequest'
+            example:
+              name: Иван Петров
+              email: ivan@example.com
+              phone: "+7 900 123-45-67"
+              comment: Здравствуйте! Хочу обсудить разработку интернет-магазина.
+      responses:
+        '201':
+          description: Обращение принято
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactResponse'
+        '422':
+          description: Ошибка валидации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '429':
+          description: Превышен лимит запросов (rate limiting)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RateLimitError'
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  /health:
+    get:
+      tags: [Service]
+      summary: Проверка статуса сервиса
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              example:
+                status: ok
+                time: "2026-07-22T14:00:00+03:00"
+                version: 1.0.0
+                checks:
+                  storage_writable: true
+                  ai_configured: true
+                  mail_mailer: smtp
+        '503':
+          description: Сервис деградировал (например, хранилище недоступно)
+
+  /metrics:
+    get:
+      tags: [Service]
+      summary: Статистика обращений
+      responses:
+        '200':
+          description: Текущие метрики (хранятся в JSON-файле)
+          content:
+            application/json:
+              example:
+                success: true
+                data:
+                  total_submissions: 12
+                  emails_sent: 11
+                  ai_analyzed: 10
+                  ai_unavailable: 2
+                  by_sentiment: { positive: 7, neutral: 4, negative: 1 }
+                  by_category: { question: 5, job_offer: 3, feedback: 4 }
+                  last_submission_at: "2026-07-22T14:00:00+03:00"
+
+components:
+  schemas:
+    ContactRequest:
+      type: object
+      required: [name, email, phone, comment]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        phone:
+          type: string
+          pattern: '^\+?[0-9\s\-\(\)]{7,20}$'
+        comment:
+          type: string
+          minLength: 5
+          maxLength: 5000
+
+    ContactResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            created_at:
+              type: string
+              format: date-time
+            emails_sent:
+              type: boolean
+            ai:
+              nullable: true
+              type: object
+              description: null, если AI недоступен (graceful fallback)
+              properties:
+                sentiment:
+                  type: string
+                  enum: [positive, neutral, negative, other]
+                category:
+                  type: string
+                  enum: [question, job_offer, collaboration, feedback, complaint, spam, other]
+                summary:
+                  type: string
+
+    ValidationError:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: validation_failed }
+            message: { type: string }
+            details:
+              type: object
+              additionalProperties:
+                type: array
+                items: { type: string }
+
+    RateLimitError:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: rate_limited }
+            message: { type: string }
+            retry_after_seconds: { type: integer, example: 42 }
+
+    ApiError:
+      type: object
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: internal_error }
+            message: { type: string }
